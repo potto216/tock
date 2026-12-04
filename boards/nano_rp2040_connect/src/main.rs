@@ -36,6 +36,7 @@ use rp2040::clocks::{
 use rp2040::gpio::{GpioFunction, RPGpio, RPGpioPin};
 use rp2040::resets::Peripheral;
 use rp2040::timer::RPTimer;
+use rp2040::usb;
 mod io;
 
 use rp2040::sysinfo;
@@ -262,9 +263,19 @@ pub unsafe fn start() -> (
 
     let clocks = static_init!(rp2040::clocks::Clocks, rp2040::clocks::Clocks::new());
     let resets = static_init!(rp2040::resets::Resets, rp2040::resets::Resets::new());
+    // ### Safety
+    // The layouts match the RP2040 controller registers and device DPRAM at
+    // these fixed addresses. This startup runs once on core 0, and the USB
+    // interrupt handler accesses the same driver on that core.
+    let usb = unsafe {
+        usb::UsbCtrl::new(
+            usb::UsbRegisters::new(usb::usb_registers_address()),
+            usb::UsbDpram::new(usb::usb_dpram_address()),
+        )
+    };
     let peripherals = static_init!(
         Rp2040DefaultPeripherals,
-        Rp2040DefaultPeripherals::new(clocks, resets)
+        Rp2040DefaultPeripherals::new(clocks, resets, usb)
     );
     peripherals.init();
 

@@ -11,11 +11,15 @@ use crate::gpio::RPGpioPin;
 use core::cell::Cell;
 use kernel::hil;
 use kernel::hil::usb::TransferType;
-use kernel::utilities::StaticRef;
 use kernel::utilities::cells::OptionalCell;
-use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
-use tock_registers_v0::registers::{InMemoryRegister, ReadWrite};
-use tock_registers_v0::{LocalRegisterCopy, register_bitfields, register_structs};
+use tock_registers::{Mmio32, Read, RegisterArray, Write, register_bitfields, register_map_mmio32};
+use tock_registers_v0::interfaces::{Readable, Writeable};
+use tock_registers_v0::registers::InMemoryRegister;
+
+use ep_buf_ctrl::Interface as _;
+use ep_ctrl::Interface as _;
+use usb_dpram::Interface as _;
+use usb_registers::Interface as _;
 
 macro_rules! internal_err {
     [ $( $arg:expr ),+ ] => {
@@ -23,145 +27,144 @@ macro_rules! internal_err {
     };
 }
 
-register_structs! {
-    Ep_ctrl {
-        (0x00 => ep_in_ctrl: ReadWrite<u32, EP_CONTROL::Register>),
-        (0x04 => ep_out_ctrl: ReadWrite<u32, EP_CONTROL::Register>),
-        (0x08 => @END),
+register_map_mmio32! {
+    ep_ctrl {
+        0x00 => ep_in_ctrl: EP_CONTROL::Register { Read, Write },
+        0x04 => ep_out_ctrl: EP_CONTROL::Register { Read, Write },
     }
 }
 
-register_structs! {
-    Ep_buf_ctrl {
-        (0x00 => ep_in_buf_ctrl: ReadWrite<u32, EP_BUFFER_CONTROL::Register>),
-        (0x04 => ep_out_buf_ctrl: ReadWrite<u32, EP_BUFFER_CONTROL::Register>),
-        (0x08 => @END),
+register_map_mmio32! {
+    ep_buf_ctrl {
+        0x00 => ep_in_buf_ctrl: EP_BUFFER_CONTROL::Register { Read, Write },
+        0x04 => ep_out_buf_ctrl: EP_BUFFER_CONTROL::Register { Read, Write },
     }
 }
 
-register_structs! {
+register_map_mmio32! {
+    /// USB device dual-port RAM.
+    usb_dpram {
+        /// First four bytes of the SETUP packet.
+        0x00 => setup_h: SETUP_H::Register { Read },
+        /// Last four bytes of the SETUP packet.
+        0x04 => setup_l: SETUP_L::Register { Read },
+        /// Endpoint control pairs for EP1 through EP15.
+        0x08 => ep_ctrl: [ep_ctrl; 15],
+        /// Buffer control pairs for EP0 through EP15.
+        0x80 => ep_buf_ctrl: [ep_buf_ctrl; 16],
+        0x100 => ep0_buffer0: [u8; 0x40] { Read, Write },
+        0x140 => ep0_buffer1: [u8; 0x40] { Read, Write },
+        0x180 => buffers: [u8; 0xE80] { Read, Write },
+    }
+}
+
+register_map_mmio32! {
     /// USB FS/LS controller device registers
-    Usbctrl_DPSRAM {
+    usb_registers {
         /// Device address and endpoint control
-        (0x00 => setup_h: ReadWrite<u32, SETUP_H::Register>),
-        (0x04 => setup_l: ReadWrite<u32, SETUP_L::Register>),
-        (0x08 => ep_ctrl: [Ep_ctrl; 15]),
-        (0x80 => ep_buf_ctrl: [Ep_buf_ctrl; 16]),
-        (0x100 => ep0_buffer0: [ReadWrite<u8>; 0x40]),
-        (0x140 => optional_ep0_buffer0: [ReadWrite<u8>; 0x40]),
-        (0x180 => buffers: [ReadWrite<u8>; 4096-0x180]),
-        (0x1000 => @END),
-    }
-}
-
-register_structs! {
-    /// USB FS/LS controller device registers
-    Usbctrl_RegsRegisters {
-        /// Device address and endpoint control
-        (0x000 => addr_endp: ReadWrite<u32, ADDR_ENDP::Register>),
+        0x000 => addr_endp: ADDR_ENDP::Register { Read, Write },
         /// Interrupt endpoint 1. Only valid for HOST mode.
-        (0x004 => addr_endp1: ReadWrite<u32, ADDR_ENDP1::Register>),
+        0x004 => addr_endp1: ADDR_ENDP1::Register { Read, Write },
         /// Interrupt endpoint 2. Only valid for HOST mode.
-        (0x008 => addr_endp2: ReadWrite<u32, ADDR_ENDP2::Register>),
+        0x008 => addr_endp2: ADDR_ENDP2::Register { Read, Write },
         /// Interrupt endpoint 3. Only valid for HOST mode.
-        (0x00C => addr_endp3: ReadWrite<u32, ADDR_ENDP3::Register>),
+        0x00C => addr_endp3: ADDR_ENDP3::Register { Read, Write },
         /// Interrupt endpoint 4. Only valid for HOST mode.
-        (0x010 => addr_endp4: ReadWrite<u32, ADDR_ENDP4::Register>),
+        0x010 => addr_endp4: ADDR_ENDP4::Register { Read, Write },
         /// Interrupt endpoint 5. Only valid for HOST mode.
-        (0x014 => addr_endp5: ReadWrite<u32, ADDR_ENDP5::Register>),
+        0x014 => addr_endp5: ADDR_ENDP5::Register { Read, Write },
         /// Interrupt endpoint 6. Only valid for HOST mode.
-        (0x018 => addr_endp6: ReadWrite<u32, ADDR_ENDP6::Register>),
+        0x018 => addr_endp6: ADDR_ENDP6::Register { Read, Write },
         /// Interrupt endpoint 7. Only valid for HOST mode.
-        (0x01C => addr_endp7: ReadWrite<u32, ADDR_ENDP7::Register>),
+        0x01C => addr_endp7: ADDR_ENDP7::Register { Read, Write },
         /// Interrupt endpoint 8. Only valid for HOST mode.
-        (0x020 => addr_endp8: ReadWrite<u32, ADDR_ENDP8::Register>),
+        0x020 => addr_endp8: ADDR_ENDP8::Register { Read, Write },
         /// Interrupt endpoint 9. Only valid for HOST mode.
-        (0x024 => addr_endp9: ReadWrite<u32, ADDR_ENDP9::Register>),
+        0x024 => addr_endp9: ADDR_ENDP9::Register { Read, Write },
         /// Interrupt endpoint 10. Only valid for HOST mode.
-        (0x028 => addr_endp10: ReadWrite<u32, ADDR_ENDP10::Register>),
+        0x028 => addr_endp10: ADDR_ENDP10::Register { Read, Write },
         /// Interrupt endpoint 11. Only valid for HOST mode.
-        (0x02C => addr_endp11: ReadWrite<u32, ADDR_ENDP11::Register>),
+        0x02C => addr_endp11: ADDR_ENDP11::Register { Read, Write },
         /// Interrupt endpoint 12. Only valid for HOST mode.
-        (0x030 => addr_endp12: ReadWrite<u32, ADDR_ENDP12::Register>),
+        0x030 => addr_endp12: ADDR_ENDP12::Register { Read, Write },
         /// Interrupt endpoint 13. Only valid for HOST mode.
-        (0x034 => addr_endp13: ReadWrite<u32, ADDR_ENDP13::Register>),
+        0x034 => addr_endp13: ADDR_ENDP13::Register { Read, Write },
         /// Interrupt endpoint 14. Only valid for HOST mode.
-        (0x038 => addr_endp14: ReadWrite<u32, ADDR_ENDP14::Register>),
+        0x038 => addr_endp14: ADDR_ENDP14::Register { Read, Write },
         /// Interrupt endpoint 15. Only valid for HOST mode.
-        (0x03C => addr_endp15: ReadWrite<u32, ADDR_ENDP15::Register>),
+        0x03C => addr_endp15: ADDR_ENDP15::Register { Read, Write },
         /// Main control register
-        (0x040 => main_ctrl: ReadWrite<u32, MAIN_CTRL::Register>),
+        0x040 => main_ctrl: MAIN_CTRL::Register { Read, Write },
         /// Set the SOF (Start of Frame) frame number in the host controller.
         /// The SOF packet is sent every 1ms and the host will increment the
         /// frame number by 1 each time.
-        (0x044 => sof_wr: ReadWrite<u32, SOF_WR::Register>),
+        0x044 => sof_wr: SOF_WR::Register { Write },
         /// Read the last SOF (Start of Frame) frame number seen. In device
         /// mode the last SOF received from the host. In host mode the last
         /// SOF sent by the host.
-        (0x048 => sof_rd: ReadWrite<u32, SOF_RD::Register>),
+        0x048 => sof_rd: SOF_RD::Register { Read },
         /// SIE control register
-        (0x04C => sie_ctrl: ReadWrite<u32, SIE_CTRL::Register>),
+        0x04C => sie_ctrl: SIE_CTRL::Register { Read, Write },
         /// SIE status register
-        (0x050 => sie_status: ReadWrite<u32, SIE_STATUS::Register>),
+        0x050 => sie_status: SIE_STATUS::Register { Read, Write },
         /// interrupt endpoint control register
-        (0x054 => int_ep_ctrl: ReadWrite<u32, INT_EP_CTRL::Register>),
+        0x054 => int_ep_ctrl: INT_EP_CTRL::Register { Read, Write },
         /// Buffer status register. A bit set here indicates that a buffer has
         /// completed on the endpoint (if the buffer interrupt is enabled). It
         /// is possible for 2 buffers to be completed, so clearing the buffer
         /// status bit may instantly re set it on the next clock cycle.
-        (0x058 => buff_status: ReadWrite<u32, BUFF_STATUS::Register>),
+        0x058 => buff_status: BUFF_STATUS::Register { Read, Write },
         /// Which of the double buffers should be handled. Only valid if
         /// using an interrupt per buffer (i.e. not per 2 buffers). Not valid for
         /// host interrupt endpoint polling because they are only single
         /// buffered.
-        (0x05C => buff_cpu_should_handle: ReadWrite<u32, BUFF_CPU_SHOULD_HANDLE::Register>),
+        0x05C => buff_cpu_should_handle: BUFF_CPU_SHOULD_HANDLE::Register { Read },
         /// Device only: Can be set to ignore the buffer control register for
         /// this endpoint in case you would like to revoke a buffer. A NAK
         /// will be sent for every access to the endpoint until this bit is
         /// cleared. A corresponding bit in EP_ABORT_DONE is set when it is safe
         /// to modify the buffer control register.
-        (0x060 => ep_abort: ReadWrite<u32, EP_ABORT::Register>),
+        0x060 => ep_abort: EP_ABORT::Register { Read, Write },
         /// Device only: Used in conjunction with EP_ABORT. Set once an
         /// endpoint is idle so the programmer knows it is safe to modify the
         /// buffer control register.
-        (0x064 => ep_abort_done: ReadWrite<u32, EP_ABORT_DONE::Register>),
+        0x064 => ep_abort_done: EP_ABORT_DONE::Register { Read, Write },
         /// Device: this bit must be set in conjunction with the STALL bit in the
         /// buffer control register to send a STALL on EP0. The device
         /// controller clears these bits when a SETUP packet is received
         /// because the USB spec requires that a STALL condition is cleared
         /// when a SETUP packet is received.
-        (0x068 => ep_stall_arm: ReadWrite<u32, EP_STALL_ARM::Register>),
+        0x068 => ep_stall_arm: EP_STALL_ARM::Register { Read, Write },
         /// Used by the host controller. Sets the wait time in microseconds
         /// before trying again if the device replies with a NAK.
-        (0x06C => nak_poll: ReadWrite<u32, NAK_POLL::Register>),
+        0x06C => nak_poll: NAK_POLL::Register { Read, Write },
         /// Device: bits are set when the IRQ_ON_NAK or IRQ_ON_STALL bits are
         /// set. For EP0 this comes from SIE_CTRL. For all other endpoints it
         /// comes from the endpoint control register.
-        (0x070 => ep_status_stall_nak: ReadWrite<u32, EP_STATUS_STALL_NAK::Register>),
+        0x070 => ep_status_stall_nak: EP_STATUS_STALL_NAK::Register { Read, Write },
         /// Where to connect the USB controller. Should be to_phy by default.
-        (0x074 => usb_muxing: ReadWrite<u32, USB_MUXING::Register>),
+        0x074 => usb_muxing: USB_MUXING::Register { Read, Write },
         /// Overrides for the power signals in the event that the VBUS
         /// signals are not hooked up to GPIO. Set the value of the override
         /// and then the override enable to switch over to the override value.
-        (0x078 => usb_pwr: ReadWrite<u32, USB_PWR::Register>),
+        0x078 => usb_pwr: USB_PWR::Register { Read, Write },
         /// This register allows for direct control of the USB phy. Use in
         /// conjunction with usbphy_direct_override register to enable each
         /// override bit.
-        (0x07C => usbphy_direct: ReadWrite<u32, USBPHY_DIRECT::Register>),
+        0x07C => usbphy_direct: USBPHY_DIRECT::Register { Read, Write },
         /// Override enable for each control in usbphy_direct
-        (0x080 => usbphy_direct_override: ReadWrite<u32, USBPHY_DIRECT_OVERRIDE::Register>),
+        0x080 => usbphy_direct_override: USBPHY_DIRECT_OVERRIDE::Register { Read, Write },
         /// Used to adjust trim values of USB phy pull down resistors.
-        (0x084 => usbphy_trim: ReadWrite<u32, USBPHY_TRIM::Register>),
-        (0x088 => _reserved0),
+        0x084 => usbphy_trim: USBPHY_TRIM::Register { Read, Write },
+        0x088 => _,
         /// Raw Interrupts
-        (0x08C => intr: ReadWrite<u32, INTR::Register>),
+        0x08C => intr: INTR::Register { Read },
         /// Interrupt Enable
-        (0x090 => inte: ReadWrite<u32, INTE::Register>),
+        0x090 => inte: INTE::Register { Read, Write },
         /// Interrupt Force
-        (0x094 => intf: ReadWrite<u32, INTF::Register>),
+        0x094 => intf: INTF::Register { Read, Write },
         /// Interrupt status after masking & forcing
-        (0x098 => ints: ReadWrite<u32, INTS::Register>),
-        (0x09C => @END),
+        0x098 => ints: INTS::Register { Read },
     }
 }
 register_bitfields![u32,
@@ -1134,23 +1137,6 @@ INTS [
 ];
 
 register_bitfields![u32,
-    RequestType [
-        RECIPIENT OFFSET(0) NUMBITS(5) [
-            Device = 0,
-            Interface = 1,
-            Endpoint = 2,
-            Other = 3
-        ],
-        TYPE OFFSET(5) NUMBITS(2) [
-            Standard = 0,
-            Class = 1,
-            Vendor = 2
-        ],
-        DIRECTION OFFSET(7) NUMBITS(1) [
-            HostToDevice = 0,
-            DeviceToHost = 1
-        ]
-    ],
     SETUP_H [
         BM_REQUEST_TYPE OFFSET(0) NUMBITS(8) [],
         B_REQUEST OFFSET(8) NUMBITS(8) [
@@ -1305,17 +1291,32 @@ impl Endpoint<'_> {
     }
 }
 
-const USBCTRL_DPSRAM: StaticRef<Usbctrl_DPSRAM> =
-    unsafe { StaticRef::new(0x50100000 as *const Usbctrl_DPSRAM) };
+/// The fixed USB controller register map on RP2040.
+pub type UsbRegisters = usb_registers::Real;
 
-const USBCTRL_REGS_BASE: StaticRef<Usbctrl_RegsRegisters> =
-    unsafe { StaticRef::new(0x50110000 as *const Usbctrl_RegsRegisters) };
+/// The fixed USB device dual-port RAM map on RP2040.
+pub type UsbDpram = usb_dpram::Real;
+
+const _: () = {
+    assert!(<UsbRegisters as tock_registers::Span>::SIZE == 0x09c);
+    assert!(<UsbDpram as tock_registers::Span>::SIZE == 0x1000);
+};
+
+/// Base address of the RP2040 USB controller registers.
+pub const fn usb_registers_address() -> Mmio32 {
+    Mmio32::from_addr(0x5011_0000)
+}
+
+/// Base address of the RP2040 USB device dual-port RAM.
+pub const fn usb_dpram_address() -> Mmio32 {
+    Mmio32::from_addr(0x5010_0000)
+}
 
 pub const N_ENDPOINTS: usize = 16;
 
 pub struct UsbCtrl<'a> {
-    dpsram: StaticRef<Usbctrl_DPSRAM>,
-    registers: StaticRef<Usbctrl_RegsRegisters>,
+    dpsram: UsbDpram,
+    registers: UsbRegisters,
     state: OptionalCell<UsbState>,
     client: OptionalCell<&'a dyn hil::usb::Client<'a>>,
     descriptors: [Endpoint<'a>; N_ENDPOINTS],
@@ -1327,10 +1328,10 @@ pub struct UsbCtrl<'a> {
 }
 
 impl<'a> UsbCtrl<'a> {
-    pub const fn new() -> Self {
+    pub const fn new(registers: UsbRegisters, dpsram: UsbDpram) -> Self {
         Self {
-            dpsram: USBCTRL_DPSRAM,
-            registers: USBCTRL_REGS_BASE,
+            dpsram,
+            registers,
             client: OptionalCell::empty(),
             state: OptionalCell::new(UsbState::Disabled),
             descriptors: [
@@ -1393,6 +1394,10 @@ impl<'a> UsbCtrl<'a> {
         }
     }
 
+    fn endpoint_buffer_control(&self, endpoint: usize) -> ep_buf_ctrl::Real {
+        self.dpsram.ep_buf_ctrl().get(endpoint).unwrap()
+    }
+
     fn nop_wait(&self) {
         for _i in 0..100 {
             cortexm0p::support::nop()
@@ -1406,12 +1411,12 @@ impl<'a> UsbCtrl<'a> {
 
     pub fn enable(&self) {
         self.registers
-            .usb_muxing
+            .usb_muxing()
             .modify(USB_MUXING::TO_PHY::SET + USB_MUXING::SOFTCON::SET);
         self.registers
-            .usb_pwr
+            .usb_pwr()
             .modify(USB_PWR::VBUS_DETECT::SET + USB_PWR::VBUS_DETECT_OVERRIDE_EN::SET);
-        self.registers.main_ctrl.modify(
+        self.registers.main_ctrl().modify(
             MAIN_CTRL::CONTROLLER_EN::SET
                 + MAIN_CTRL::HOST_NDEVICE::CLEAR
                 + MAIN_CTRL::SIM_TIMING::CLEAR,
@@ -1430,45 +1435,54 @@ impl<'a> UsbCtrl<'a> {
         if self.get_state() == UsbState::Disabled {
             self.enable();
             self.registers
-                .inte
+                .inte()
                 .modify(INTE::SETUP_REQ::SET + INTE::BUFF_STATUS::SET + INTE::BUS_RESET::SET);
             self.registers
-                .sie_ctrl
+                .sie_ctrl()
                 .modify(SIE_CTRL::EP0_DOUBLE_BUF::CLEAR + SIE_CTRL::EP0_INT_1BUF::SET);
         }
     }
 
     pub fn enable_pullup(&self) {
         if self.get_state() == UsbState::Started {
-            self.registers.sie_ctrl.modify(SIE_CTRL::PULLUP_EN::SET);
+            self.registers.sie_ctrl().modify(SIE_CTRL::PULLUP_EN::SET);
         }
         self.state.set(UsbState::Attached);
     }
 
     pub fn disable_pullup(&self) {
         self.state.set(UsbState::Started);
-        self.registers.sie_ctrl.modify(SIE_CTRL::PULLUP_EN::CLEAR);
+        self.registers.sie_ctrl().modify(SIE_CTRL::PULLUP_EN::CLEAR);
     }
 
     fn enable_in_endpoint_(&self, transfer_type: TransferType, endpoint: usize) {
         self.descriptors[endpoint].state.set(match endpoint {
             0 => {
-                self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.set(0);
-                self.dpsram.ep_buf_ctrl[endpoint]
-                    .ep_in_buf_ctrl
+                self.endpoint_buffer_control(endpoint)
+                    .ep_in_buf_ctrl()
+                    .set(0);
+                self.endpoint_buffer_control(endpoint)
+                    .ep_in_buf_ctrl()
                     .modify(EP_BUFFER_CONTROL::DATA_PID0::SET + EP_BUFFER_CONTROL::AVAILABLE0::SET);
                 EndpointState::Ctrl(CtrlState::Init)
             }
-            1..=N_ENDPOINTS => {
-                self.dpsram.ep_ctrl[endpoint - 1].ep_in_ctrl.write(
-                    EP_CONTROL::ENDPOINT_ENABLE::SET
-                        + EP_CONTROL::DOUBLE_BUFFERED::CLEAR
-                        + EP_CONTROL::ENDPOINT_TYPE::BULK
-                        + EP_CONTROL::INTERRUPT_SINGLE_BIT::SET
-                        + EP_CONTROL::INTERRUPT_DOUBLE_BIT::CLEAR
-                        + EP_CONTROL::ADDR_BASE.val((0x180 + 64 * (endpoint - 1)) as u32),
-                );
-                self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.set(0);
+            1..N_ENDPOINTS => {
+                self.dpsram
+                    .ep_ctrl()
+                    .get(endpoint - 1)
+                    .unwrap()
+                    .ep_in_ctrl()
+                    .write(
+                        EP_CONTROL::ENDPOINT_ENABLE::SET
+                            + EP_CONTROL::DOUBLE_BUFFERED::CLEAR
+                            + EP_CONTROL::ENDPOINT_TYPE::BULK
+                            + EP_CONTROL::INTERRUPT_SINGLE_BIT::SET
+                            + EP_CONTROL::INTERRUPT_DOUBLE_BIT::CLEAR
+                            + EP_CONTROL::ADDR_BASE.val((0x180 + 64 * (endpoint - 1)) as u32),
+                    );
+                self.endpoint_buffer_control(endpoint)
+                    .ep_in_buf_ctrl()
+                    .set(0);
                 self.descriptors[endpoint].direction.set(EndpointType::IN);
                 EndpointState::Bulk(transfer_type, Some(BulkInState::Init), None)
             }
@@ -1479,23 +1493,31 @@ impl<'a> UsbCtrl<'a> {
     fn enable_out_endpoint_(&self, transfer_type: TransferType, endpoint: usize) {
         self.descriptors[endpoint].state.set(match endpoint {
             0 => {
-                self.dpsram.ep_buf_ctrl[endpoint].ep_out_buf_ctrl.set(0);
-                self.dpsram.ep_buf_ctrl[endpoint]
-                    .ep_out_buf_ctrl
+                self.endpoint_buffer_control(endpoint)
+                    .ep_out_buf_ctrl()
+                    .set(0);
+                self.endpoint_buffer_control(endpoint)
+                    .ep_out_buf_ctrl()
                     .modify(EP_BUFFER_CONTROL::DATA_PID0::SET);
                 EndpointState::Ctrl(CtrlState::Init)
             }
-            1..=N_ENDPOINTS => {
-                self.dpsram.ep_ctrl[endpoint].ep_out_ctrl.set(0);
-                self.dpsram.ep_ctrl[endpoint - 1].ep_out_ctrl.modify(
-                    EP_CONTROL::ENDPOINT_ENABLE::SET
-                        + EP_CONTROL::DOUBLE_BUFFERED::CLEAR
-                        + EP_CONTROL::ENDPOINT_TYPE::BULK
-                        + EP_CONTROL::INTERRUPT_SINGLE_BIT::SET
-                        + EP_CONTROL::INTERRUPT_DOUBLE_BIT::CLEAR
-                        + EP_CONTROL::ADDR_BASE.val((0x180 + 64 * (endpoint - 1)) as u32),
-                );
-                self.dpsram.ep_buf_ctrl[endpoint].ep_out_buf_ctrl.set(0);
+            1..N_ENDPOINTS => {
+                self.dpsram
+                    .ep_ctrl()
+                    .get(endpoint - 1)
+                    .unwrap()
+                    .ep_out_ctrl()
+                    .write(
+                        EP_CONTROL::ENDPOINT_ENABLE::SET
+                            + EP_CONTROL::DOUBLE_BUFFERED::CLEAR
+                            + EP_CONTROL::ENDPOINT_TYPE::BULK
+                            + EP_CONTROL::INTERRUPT_SINGLE_BIT::SET
+                            + EP_CONTROL::INTERRUPT_DOUBLE_BIT::CLEAR
+                            + EP_CONTROL::ADDR_BASE.val((0x180 + 64 * (endpoint - 1)) as u32),
+                    );
+                self.endpoint_buffer_control(endpoint)
+                    .ep_out_buf_ctrl()
+                    .set(0);
                 self.descriptors[endpoint].direction.set(EndpointType::OUT);
                 EndpointState::Bulk(transfer_type, None, Some(BulkOutState::Init))
             }
@@ -1506,16 +1528,16 @@ impl<'a> UsbCtrl<'a> {
     fn apply_errata_e5(&self) {
         self.errata_pin.map(|p| {
             let (prev_ctrl, prev_pad) = p.start_usb_errata();
-            self.registers.usb_muxing.set(0);
+            self.registers.usb_muxing().set(0);
             self.registers
-                .usb_muxing
+                .usb_muxing()
                 .modify(USB_MUXING::TO_DIGITAL_PAD::SET + USB_MUXING::SOFTCON::SET);
             for _i in 0..106400 {
                 cortexm0p::support::nop()
             }
-            self.registers.usb_muxing.set(0);
+            self.registers.usb_muxing().set(0);
             self.registers
-                .usb_muxing
+                .usb_muxing()
                 .modify(USB_MUXING::TO_PHY::SET + USB_MUXING::SOFTCON::SET);
             p.finish_usb_errata(prev_ctrl, prev_pad);
         });
@@ -1533,8 +1555,8 @@ impl<'a> UsbCtrl<'a> {
                         out_state.map(|_| BulkOutState::Init),
                     ));
                     if out_state.is_some() {
-                        self.dpsram.ep_buf_ctrl[ep].ep_out_buf_ctrl.set(0);
-                        self.dpsram.ep_buf_ctrl[ep].ep_out_buf_ctrl.modify(
+                        self.endpoint_buffer_control(ep).ep_out_buf_ctrl().set(0);
+                        self.endpoint_buffer_control(ep).ep_out_buf_ctrl().modify(
                             EP_BUFFER_CONTROL::AVAILABLE0::SET
                                 + EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(64_u32),
                         );
@@ -1546,8 +1568,8 @@ impl<'a> UsbCtrl<'a> {
             desc.request_transmit_in.set(false);
             desc.request_transmit_out.set(false);
         }
-        self.dpsram.ep_buf_ctrl[0]
-            .ep_out_buf_ctrl
+        self.endpoint_buffer_control(0)
+            .ep_out_buf_ctrl()
             .modify(EP_BUFFER_CONTROL::DATA_PID0::SET);
 
         // we leave EP0 IN unarmed at bus reset. we have nothing legitimate to send until the
@@ -1556,38 +1578,42 @@ impl<'a> UsbCtrl<'a> {
         // this used to reply to the first IN token of the data stage with whatever
         // happened to be in the register, and kept ownership of the buffer while
         // transmit_in_ep0() was filling it, which violates usb 2.0 spec
-        self.dpsram.ep_buf_ctrl[0].ep_in_buf_ctrl.set(0);
+        self.endpoint_buffer_control(0).ep_in_buf_ctrl().set(0);
         // BUFF_STATUS is write-one-to-clear, including on bus reset.
-        self.registers.buff_status.set(u32::MAX);
-        self.registers.addr_endp.modify(ADDR_ENDP::ADDRESS.val(0));
+        self.registers.buff_status().set(u32::MAX);
+        self.registers.addr_endp().modify(ADDR_ENDP::ADDRESS.val(0));
 
         self.address.set(0);
         self.client.map(|client| {
             client.bus_reset();
         });
-        self.registers.sie_status.write(SIE_STATUS::BUS_RESET::SET);
+        self.registers
+            .sie_status()
+            .write(SIE_STATUS::BUS_RESET::SET);
     }
 
     pub fn handle_interrupt(&self) {
-        if self.registers.ints.is_set(INTS::BUS_RESET) {
+        if self.registers.ints().is_set(INTS::BUS_RESET) {
             self.handle_bus_reset();
         }
 
-        if self.registers.buff_status.get() != 0 {
+        if self.registers.buff_status().get() != 0 {
             self.handle_buff_status();
         }
 
         self.process_requests();
 
-        if self.registers.ints.is_set(INTS::SETUP_REQ) {
+        if self.registers.ints().is_set(INTS::SETUP_REQ) {
             // A status packet can complete after the snapshot above and be
             // followed immediately by the next SETUP. Finish the previous
             // transfer before replacing its control state and shared buffer.
-            while self.registers.buff_status.get() != 0 {
+            while self.registers.buff_status().get() != 0 {
                 self.handle_buff_status();
                 self.process_requests();
             }
-            self.registers.sie_status.write(SIE_STATUS::SETUP_REC::SET);
+            self.registers
+                .sie_status()
+                .write(SIE_STATUS::SETUP_REC::SET);
             self.usb_handle_setup_packet();
         }
     }
@@ -1597,9 +1623,8 @@ impl<'a> UsbCtrl<'a> {
         // Clearing it afterwards could erase a completion of the new packet on
         // the same endpoint. Other endpoints that complete after this read keep
         // their status bits set for the next interrupt.
-        let status: LocalRegisterCopy<u32, BUFF_STATUS::Register> =
-            LocalRegisterCopy::new(self.registers.buff_status.get());
-        self.registers.buff_status.set(status.get());
+        let status = self.registers.buff_status().extract();
+        self.registers.buff_status().set(status.get());
 
         // Endpoint 0
         if status.is_set(BUFF_STATUS::EP0_IN) {
@@ -1748,8 +1773,9 @@ impl<'a> UsbCtrl<'a> {
         // copy the data to memory. Later on the EPOUT.SIZE register can
         // be overwritten, particularly if the host is sending OUT
         // transactions quickly.
-        let ep_size = self.dpsram.ep_buf_ctrl[ep]
-            .ep_out_buf_ctrl
+        let ep_size = self
+            .endpoint_buffer_control(ep)
+            .ep_out_buf_ctrl()
             .read(EP_BUFFER_CONTROL::TRANSFER_LENGTH0);
 
         match out_state.unwrap() {
@@ -1809,17 +1835,17 @@ impl<'a> UsbCtrl<'a> {
                 // Re-construct the SETUP packet from various registers. The
                 // client's ctrl_setup() will parse it as a SetupData
                 // descriptor.
-                ep_buf[0].set(self.dpsram.setup_h.read(SETUP_H::BM_REQUEST_TYPE) as u8);
-                ep_buf[1].set(self.dpsram.setup_h.read(SETUP_H::B_REQUEST) as u8);
-                ep_buf[2].set(self.dpsram.setup_h.read(SETUP_H::W_VALUE_L) as u8);
-                ep_buf[3].set(self.dpsram.setup_h.read(SETUP_H::W_VALUE_H) as u8);
-                ep_buf[4].set(self.dpsram.setup_l.read(SETUP_L::W_INDEX_L) as u8);
-                ep_buf[5].set(self.dpsram.setup_l.read(SETUP_L::W_INDEX_H) as u8);
-                ep_buf[6].set(self.dpsram.setup_l.read(SETUP_L::W_LENGTH_L) as u8);
-                ep_buf[7].set(self.dpsram.setup_l.read(SETUP_L::W_LENGTH_H) as u8);
+                ep_buf[0].set(self.dpsram.setup_h().read(SETUP_H::BM_REQUEST_TYPE) as u8);
+                ep_buf[1].set(self.dpsram.setup_h().read(SETUP_H::B_REQUEST) as u8);
+                ep_buf[2].set(self.dpsram.setup_h().read(SETUP_H::W_VALUE_L) as u8);
+                ep_buf[3].set(self.dpsram.setup_h().read(SETUP_H::W_VALUE_H) as u8);
+                ep_buf[4].set(self.dpsram.setup_l().read(SETUP_L::W_INDEX_L) as u8);
+                ep_buf[5].set(self.dpsram.setup_l().read(SETUP_L::W_INDEX_H) as u8);
+                ep_buf[6].set(self.dpsram.setup_l().read(SETUP_L::W_LENGTH_L) as u8);
+                ep_buf[7].set(self.dpsram.setup_l().read(SETUP_L::W_LENGTH_H) as u8);
 
-                let size = self.dpsram.setup_l.read(SETUP_L::W_LENGTH_L)
-                    + (self.dpsram.setup_l.read(SETUP_L::W_LENGTH_H) << 8);
+                let size = self.dpsram.setup_l().read(SETUP_L::W_LENGTH_L)
+                    + (self.dpsram.setup_l().read(SETUP_L::W_LENGTH_H) << 8);
                 self.client.map(|client| {
                     // Notify the client that the ctrl setup event has occurred.
                     // Allow it to configure any data we need to send back.
@@ -1842,7 +1868,7 @@ impl<'a> UsbCtrl<'a> {
                                 client.ctrl_status(endpoint);
                                 self.send_empty_in(endpoint);
                             } else {
-                                match self.dpsram.setup_h.read(SETUP_H::BM_REQUEST_TYPE) >> 7 {
+                                match self.dpsram.setup_h().read(SETUP_H::BM_REQUEST_TYPE) >> 7 {
                                     0 => {
                                         // Receive the data before making the IN status
                                         // packet available to the host.
@@ -1869,10 +1895,10 @@ impl<'a> UsbCtrl<'a> {
                         _err => {
                             // An error occurred, we stall the endpoint.
                             self.registers
-                                .ep_stall_arm
+                                .ep_stall_arm()
                                 .modify(EP_STALL_ARM::EP0_IN::SET);
-                            self.dpsram.ep_buf_ctrl[0]
-                                .ep_in_buf_ctrl
+                            self.endpoint_buffer_control(0)
+                                .ep_in_buf_ctrl()
                                 .modify(EP_BUFFER_CONTROL::STALL::SET);
                         }
                     }
@@ -1884,7 +1910,9 @@ impl<'a> UsbCtrl<'a> {
             | CtrlState::WriteOut
             | CtrlState::WriteStatus => {
                 // Unexpected state to receive a SETUP packet. Let's STALL the endpoint.
-                self.registers.sie_ctrl.write(SIE_CTRL::EP0_INT_STALL::SET);
+                self.registers
+                    .sie_ctrl()
+                    .write(SIE_CTRL::EP0_INT_STALL::SET);
             }
         }
     }
@@ -1915,12 +1943,13 @@ impl<'a> UsbCtrl<'a> {
                         self.complete_ctrl_status();
                     }
                     CtrlState::WriteOut => {
-                        let size = self.dpsram.ep_buf_ctrl[endpoint]
-                            .ep_out_buf_ctrl
+                        let size = self
+                            .endpoint_buffer_control(endpoint)
+                            .ep_out_buf_ctrl()
                             .read(EP_BUFFER_CONTROL::TRANSFER_LENGTH0);
                         let slice = self.descriptors[endpoint].slice_out.unwrap_or_panic();
                         for idx in 0..size as usize {
-                            slice[idx].set(self.dpsram.ep0_buffer0[idx].get());
+                            slice[idx].set(self.dpsram.ep0_buffer0().get(idx).unwrap().get());
                         }
                         self.client
                             .map(|client| match client.ctrl_out(endpoint, size) {
@@ -1937,10 +1966,10 @@ impl<'a> UsbCtrl<'a> {
                                 hil::usb::CtrlOutResult::Delay => {}
                                 hil::usb::CtrlOutResult::Halted => {
                                     self.registers
-                                        .ep_stall_arm
+                                        .ep_stall_arm()
                                         .modify(EP_STALL_ARM::EP0_IN::SET);
-                                    self.dpsram.ep_buf_ctrl[endpoint]
-                                        .ep_in_buf_ctrl
+                                    self.endpoint_buffer_control(endpoint)
+                                        .ep_in_buf_ctrl()
                                         .modify(EP_BUFFER_CONTROL::STALL::SET);
                                 }
                             });
@@ -1963,28 +1992,33 @@ impl<'a> UsbCtrl<'a> {
                     let result = client.packet_out(transfer_type, endpoint, packet_bytes);
                     let new_out_state = match result {
                         hil::usb::OutResult::Ok => {
-                            if self.dpsram.ep_buf_ctrl[endpoint]
-                                .ep_out_buf_ctrl
+                            if self
+                                .endpoint_buffer_control(endpoint)
+                                .ep_out_buf_ctrl()
                                 .read(EP_BUFFER_CONTROL::DATA_PID0)
                                 == 0
                             {
-                                self.dpsram.ep_buf_ctrl[endpoint].ep_out_buf_ctrl.modify(
-                                    EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(packet_bytes)
-                                        + EP_BUFFER_CONTROL::DATA_PID0::SET
-                                        + EP_BUFFER_CONTROL::BUFFER0_FULL::CLEAR,
-                                );
+                                self.endpoint_buffer_control(endpoint)
+                                    .ep_out_buf_ctrl()
+                                    .modify(
+                                        EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(packet_bytes)
+                                            + EP_BUFFER_CONTROL::DATA_PID0::SET
+                                            + EP_BUFFER_CONTROL::BUFFER0_FULL::CLEAR,
+                                    );
                                 self.next_pid_out[endpoint].set(0);
                             } else {
-                                self.dpsram.ep_buf_ctrl[endpoint].ep_out_buf_ctrl.modify(
-                                    EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(packet_bytes)
-                                        + EP_BUFFER_CONTROL::DATA_PID0::CLEAR
-                                        + EP_BUFFER_CONTROL::BUFFER0_FULL::CLEAR,
-                                );
+                                self.endpoint_buffer_control(endpoint)
+                                    .ep_out_buf_ctrl()
+                                    .modify(
+                                        EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(packet_bytes)
+                                            + EP_BUFFER_CONTROL::DATA_PID0::CLEAR
+                                            + EP_BUFFER_CONTROL::BUFFER0_FULL::CLEAR,
+                                    );
                                 self.next_pid_out[endpoint].set(1);
                             }
                             self.nop_wait();
-                            self.dpsram.ep_buf_ctrl[endpoint]
-                                .ep_out_buf_ctrl
+                            self.endpoint_buffer_control(endpoint)
+                                .ep_out_buf_ctrl()
                                 .modify(EP_BUFFER_CONTROL::AVAILABLE0::SET);
                             BulkOutState::Init
                         }
@@ -1996,10 +2030,10 @@ impl<'a> UsbCtrl<'a> {
 
                         hil::usb::OutResult::Error => {
                             self.registers
-                                .ep_stall_arm
+                                .ep_stall_arm()
                                 .modify(EP_STALL_ARM::EP0_OUT::SET);
-                            self.dpsram.ep_buf_ctrl[endpoint]
-                                .ep_out_buf_ctrl
+                            self.endpoint_buffer_control(endpoint)
+                                .ep_out_buf_ctrl()
                                 .modify(EP_BUFFER_CONTROL::STALL::SET);
                             BulkOutState::Init
                         }
@@ -2023,22 +2057,30 @@ impl<'a> UsbCtrl<'a> {
                     let slice = self.descriptors[endpoint].slice_in.unwrap_or_panic();
 
                     for idx in 0..size {
-                        self.dpsram.ep0_buffer0[idx].set(slice[idx].get());
+                        self.dpsram
+                            .ep0_buffer0()
+                            .get(idx)
+                            .unwrap()
+                            .set(slice[idx].get());
                     }
 
                     if self.next_pid_in[endpoint].get() == 1 {
-                        self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
-                            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
-                                + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
-                                + EP_BUFFER_CONTROL::DATA_PID0::SET,
-                        );
+                        self.endpoint_buffer_control(endpoint)
+                            .ep_in_buf_ctrl()
+                            .modify(
+                                EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
+                                    + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
+                                    + EP_BUFFER_CONTROL::DATA_PID0::SET,
+                            );
                         self.next_pid_in[endpoint].set(0);
                     } else {
-                        self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
-                            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
-                                + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
-                                + EP_BUFFER_CONTROL::DATA_PID0::CLEAR,
-                        );
+                        self.endpoint_buffer_control(endpoint)
+                            .ep_in_buf_ctrl()
+                            .modify(
+                                EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
+                                    + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
+                                    + EP_BUFFER_CONTROL::DATA_PID0::CLEAR,
+                            );
                         self.next_pid_in[endpoint].set(1);
                     }
                     if last {
@@ -2047,21 +2089,23 @@ impl<'a> UsbCtrl<'a> {
                             .set(EndpointState::Ctrl(CtrlState::ReadStatus));
                     }
                     self.nop_wait();
-                    self.dpsram.ep_buf_ctrl[endpoint]
-                        .ep_in_buf_ctrl
+                    self.endpoint_buffer_control(endpoint)
+                        .ep_in_buf_ctrl()
                         .modify(EP_BUFFER_CONTROL::AVAILABLE0::SET);
                 }
 
                 hil::usb::CtrlInResult::Delay => {
-                    self.registers.sie_ctrl.write(SIE_CTRL::EP0_INT_NAK::SET);
+                    self.registers.sie_ctrl().write(SIE_CTRL::EP0_INT_NAK::SET);
                 }
 
                 hil::usb::CtrlInResult::Error => {
                     // An error occurred, we STALL
                     self.registers
-                        .ep_stall_arm
+                        .ep_stall_arm()
                         .modify(EP_STALL_ARM::EP0_IN::SET);
-                    self.registers.sie_ctrl.write(SIE_CTRL::EP0_INT_STALL::SET);
+                    self.registers
+                        .sie_ctrl()
+                        .write(SIE_CTRL::EP0_INT_STALL::SET);
                     self.descriptors[endpoint]
                         .state
                         .set(EndpointState::Ctrl(CtrlState::Init));
@@ -2082,14 +2126,16 @@ impl<'a> UsbCtrl<'a> {
         } else {
             slice.len() as u32
         };
-        self.dpsram.ep_buf_ctrl[endpoint].ep_out_buf_ctrl.write(
-            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size)
-                + EP_BUFFER_CONTROL::DATA_PID0.val(self.next_pid_out[endpoint].get() as u32),
-        );
+        self.endpoint_buffer_control(endpoint)
+            .ep_out_buf_ctrl()
+            .write(
+                EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size)
+                    + EP_BUFFER_CONTROL::DATA_PID0.val(self.next_pid_out[endpoint].get() as u32),
+            );
         self.next_pid_out[endpoint].set(self.next_pid_out[endpoint].get() ^ 1);
         self.nop_wait();
-        self.dpsram.ep_buf_ctrl[endpoint]
-            .ep_out_buf_ctrl
+        self.endpoint_buffer_control(endpoint)
+            .ep_out_buf_ctrl()
             .modify(EP_BUFFER_CONTROL::AVAILABLE0::SET);
     }
 
@@ -2116,26 +2162,34 @@ impl<'a> UsbCtrl<'a> {
                     let slice = self.descriptors[endpoint].slice_in.unwrap_or_panic();
 
                     for idx in 0..size {
-                        self.dpsram.buffers[(64 * (endpoint - 1)) + idx].set(slice[idx].get());
+                        self.dpsram
+                            .buffers()
+                            .get((64 * (endpoint - 1)) + idx)
+                            .unwrap()
+                            .set(slice[idx].get());
                     }
                     if self.next_pid_in[endpoint].get() == 1 {
-                        self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
-                            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
-                                + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
-                                + EP_BUFFER_CONTROL::DATA_PID0::SET,
-                        );
+                        self.endpoint_buffer_control(endpoint)
+                            .ep_in_buf_ctrl()
+                            .modify(
+                                EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
+                                    + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
+                                    + EP_BUFFER_CONTROL::DATA_PID0::SET,
+                            );
                         self.next_pid_in[endpoint].set(0);
                     } else {
-                        self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
-                            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
-                                + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
-                                + EP_BUFFER_CONTROL::DATA_PID0::CLEAR,
-                        );
+                        self.endpoint_buffer_control(endpoint)
+                            .ep_in_buf_ctrl()
+                            .modify(
+                                EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(size as u32)
+                                    + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
+                                    + EP_BUFFER_CONTROL::DATA_PID0::CLEAR,
+                            );
                         self.next_pid_in[endpoint].set(1);
                     }
                     self.nop_wait();
-                    self.dpsram.ep_buf_ctrl[endpoint]
-                        .ep_in_buf_ctrl
+                    self.endpoint_buffer_control(endpoint)
+                        .ep_in_buf_ctrl()
                         .modify(EP_BUFFER_CONTROL::AVAILABLE0::SET);
                     self.descriptors[endpoint].request_transmit_in.set(false);
                     BulkInState::InData
@@ -2147,8 +2201,8 @@ impl<'a> UsbCtrl<'a> {
                 }
 
                 hil::usb::InResult::Error => {
-                    self.dpsram.ep_buf_ctrl[endpoint]
-                        .ep_in_buf_ctrl
+                    self.endpoint_buffer_control(endpoint)
+                        .ep_in_buf_ctrl()
                         .modify(EP_BUFFER_CONTROL::STALL::SET);
                     BulkInState::Init
                 }
@@ -2164,38 +2218,43 @@ impl<'a> UsbCtrl<'a> {
     fn send_empty_in(&self, endpoint: usize) {
         match endpoint {
             0 => {
-                self.dpsram.ep_buf_ctrl[0].ep_in_buf_ctrl.modify(
+                self.endpoint_buffer_control(0).ep_in_buf_ctrl().modify(
                     EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(0)
                         + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
                         + EP_BUFFER_CONTROL::DATA_PID0::SET,
                 );
                 self.next_pid_in[endpoint].set(1);
                 self.nop_wait();
-                self.dpsram.ep_buf_ctrl[0]
-                    .ep_in_buf_ctrl
+                self.endpoint_buffer_control(0)
+                    .ep_in_buf_ctrl()
                     .modify(EP_BUFFER_CONTROL::AVAILABLE0::SET);
             }
             1..=N_ENDPOINTS => {
-                if self.dpsram.ep_buf_ctrl[endpoint]
-                    .ep_in_buf_ctrl
+                if self
+                    .endpoint_buffer_control(endpoint)
+                    .ep_in_buf_ctrl()
                     .read(EP_BUFFER_CONTROL::DATA_PID0)
                     == 0
                 {
-                    self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
-                        EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(0)
-                            + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
-                            + EP_BUFFER_CONTROL::DATA_PID0::SET,
-                    );
+                    self.endpoint_buffer_control(endpoint)
+                        .ep_in_buf_ctrl()
+                        .modify(
+                            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(0)
+                                + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
+                                + EP_BUFFER_CONTROL::DATA_PID0::SET,
+                        );
                 } else {
-                    self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
-                        EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(0)
-                            + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
-                            + EP_BUFFER_CONTROL::DATA_PID0::SET,
-                    );
+                    self.endpoint_buffer_control(endpoint)
+                        .ep_in_buf_ctrl()
+                        .modify(
+                            EP_BUFFER_CONTROL::TRANSFER_LENGTH0.val(0)
+                                + EP_BUFFER_CONTROL::BUFFER0_FULL::SET
+                                + EP_BUFFER_CONTROL::DATA_PID0::SET,
+                        );
                 }
                 self.nop_wait();
-                self.dpsram.ep_buf_ctrl[endpoint]
-                    .ep_in_buf_ctrl
+                self.endpoint_buffer_control(endpoint)
+                    .ep_in_buf_ctrl()
                     .modify(EP_BUFFER_CONTROL::AVAILABLE0::SET);
             }
             _ => unreachable!("unexisting endpoint"),
@@ -2203,14 +2262,21 @@ impl<'a> UsbCtrl<'a> {
     }
 
     fn transmit_out(&self, endpoint: usize) {
-        let size = self.dpsram.ep_buf_ctrl[endpoint]
-            .ep_out_buf_ctrl
+        let size = self
+            .endpoint_buffer_control(endpoint)
+            .ep_out_buf_ctrl()
             .read(EP_BUFFER_CONTROL::TRANSFER_LENGTH0);
 
         let slice = self.descriptors[endpoint].slice_out.unwrap_or_panic();
 
         for idx in 0..size as usize {
-            slice[idx].set(self.dpsram.buffers[(64 * (endpoint - 1)) + idx].get());
+            slice[idx].set(
+                self.dpsram
+                    .buffers()
+                    .get((64 * (endpoint - 1)) + idx)
+                    .unwrap()
+                    .get(),
+            );
         }
         let (transfer_type, in_state, out_state) =
             self.descriptors[endpoint].state.get().bulk_state();
@@ -2297,7 +2363,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
 
     fn enable_address(&self) {
         self.registers
-            .addr_endp
+            .addr_endp()
             .modify(ADDR_ENDP::ADDRESS.val(self.address.get()));
     }
 
@@ -2308,7 +2374,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
             }
             TransferType::Bulk | TransferType::Interrupt => {
                 if endpoint == 0 || endpoint >= N_ENDPOINTS {
-                    panic!("Bulk/Interrupt endpoints are endpoints 1 to 7");
+                    panic!("Bulk/Interrupt endpoints are endpoints 1 to 15");
                 }
                 self.enable_in_endpoint_(transfer_type, endpoint);
             }
@@ -2326,7 +2392,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
             }
             TransferType::Bulk | TransferType::Interrupt => {
                 if endpoint == 0 || endpoint >= N_ENDPOINTS {
-                    panic!("Bulk/Interrupt endpoints are endpoints 1 to 7");
+                    panic!("Bulk/Interrupt endpoints are endpoints 1 to 15");
                 }
                 self.enable_out_endpoint_(transfer_type, endpoint);
             }
@@ -2341,7 +2407,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
             }
             TransferType::Bulk | TransferType::Interrupt => {
                 if endpoint == 0 || endpoint >= N_ENDPOINTS {
-                    panic!("Bulk/Interrupt endpoints are endpoints 1 to 7");
+                    panic!("Bulk/Interrupt endpoints are endpoints 1 to 15");
                 }
             }
             TransferType::Isochronous => unimplemented!("isochronous endpoint"),

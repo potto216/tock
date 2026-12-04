@@ -152,8 +152,8 @@ pub struct Rp2040DefaultPeripherals<'a> {
     pub rtc: rtc::Rtc<'a>,
 }
 
-impl Rp2040DefaultPeripherals<'_> {
-    pub fn new(clocks: &'static Clocks, resets: &'static Resets) -> Self {
+impl<'a> Rp2040DefaultPeripherals<'a> {
+    pub fn new(clocks: &'static Clocks, resets: &'static Resets, usb: usb::UsbCtrl<'a>) -> Self {
         Self {
             adc: adc::Adc::new(),
             dma: dma::Dma::new(),
@@ -168,7 +168,7 @@ impl Rp2040DefaultPeripherals<'_> {
             timer: RPTimer::new(),
             uart0: Uart::new_uart0(clocks),
             uart1: Uart::new_uart1(clocks),
-            usb: usb::UsbCtrl::new(),
+            usb,
             watchdog: Watchdog::new(resets),
             xosc: Xosc::new(),
             rtc: rtc::Rtc::new(clocks),
